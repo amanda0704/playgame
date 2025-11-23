@@ -1,0 +1,645 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>棒球場大暴走 (Baseball Stadium Pac-Man)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700&display=swap');
+        
+        body {
+            font-family: 'Noto Sans TC', sans-serif;
+            background-color: #2D241E; /* Dirt Dark Background */
+            color: white;
+            overflow: hidden;
+            touch-action: none;
+        }
+
+        #game-container {
+            position: relative;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+            border: 4px solid #fff;
+            border-radius: 12px; /* Slightly more rounded like a field */
+            background-color: #8B4513; /* Fallback Dirt color */
+            overflow: hidden;
+        }
+
+        canvas {
+            display: block;
+        }
+
+        .overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.85);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 10;
+            text-align: center;
+        }
+
+        .hidden {
+            display: none !important;
+        }
+
+        .btn {
+            background: #FFD700; /* Gold */
+            color: #000;
+            padding: 12px 24px;
+            font-size: 1.2rem;
+            font-weight: bold;
+            border-radius: 50px;
+            border: 4px solid #fff;
+            cursor: pointer;
+            transition: transform 0.1s;
+            margin-top: 20px;
+            box-shadow: 0 4px 0 #b45309;
+        }
+
+        .btn:active {
+            transform: translateY(4px);
+            box-shadow: 0 0 0 #b45309;
+        }
+
+        .ui-text {
+            text-shadow: 3px 3px 0 #000;
+        }
+    </style>
+</head>
+<body class="h-screen w-screen flex flex-col items-center justify-center bg-stone-900">
+
+    <!-- Header Info -->
+    <div class="w-full max-w-2xl flex justify-between items-center px-4 py-2 mb-2">
+        <div class="flex flex-col">
+            <span class="text-yellow-400 font-bold text-sm">得分 (RUNS)</span>
+            <span id="score" class="text-2xl font-mono">0</span>
+        </div>
+        <h1 class="text-xl md:text-2xl font-bold tracking-wider text-green-400 hidden sm:block">⚾ 棒球場大暴走 ⚾</h1>
+        <div class="flex flex-col text-right">
+            <span class="text-red-400 font-bold text-sm">出局數 (OUTS)</span>
+            <span id="lives" class="text-2xl">❤️❤️❤️</span>
+        </div>
+    </div>
+
+    <!-- Game Canvas Container -->
+    <div id="game-container">
+        <canvas id="gameCanvas"></canvas>
+        
+        <!-- Start Screen -->
+        <div id="start-screen" class="overlay">
+            <h1 class="text-4xl md:text-6xl font-bold text-yellow-400 mb-4 ui-text">棒球場大暴走</h1>
+            <p class="text-gray-300 mb-6 text-lg">撿起所有棒球，盜壘得分！<br>拿到「黃金球棒」可以反擊主審！</p>
+            <p class="text-sm text-green-300 mb-8">電腦：方向鍵移動 | 手機：滑動螢幕</p>
+            <button class="btn" onclick="startGame()">比賽開始 (PLAY BALL)</button>
+        </div>
+
+        <!-- Game Over Screen -->
+        <div id="game-over-screen" class="overlay hidden">
+            <h2 class="text-5xl font-bold text-red-500 mb-2 ui-text">三振出局!</h2>
+            <p id="final-score" class="text-2xl text-white mb-6">最終得分: 0</p>
+            <button class="btn" onclick="resetGame()">重新比賽</button>
+        </div>
+
+        <!-- Win Screen -->
+        <div id="win-screen" class="overlay hidden">
+            <h2 class="text-5xl font-bold text-green-400 mb-2 ui-text">全壘打!!!</h2>
+            <p class="text-xl text-white mb-6">你清空了壘包！</p>
+            <button class="btn" onclick="resetGame()">下一局</button>
+        </div>
+    </div>
+
+    <div class="mt-4 text-gray-500 text-xs text-center px-4">
+        提示：利用內野紅土區加速過彎！
+    </div>
+
+<script>
+    /**
+     * GAME CONSTANTS & CONFIG
+     */
+    const FPS = 60;
+    // Baseball Theme Colors
+    const WALL_COLOR = '#0f4c24'; // Outfield Fence Green
+    const WALL_BORDER = '#ffffff'; // Foul lines / Fence top
+    const GROUND_GRASS = '#3cb371'; // Outfield Grass
+    const GROUND_DIRT = '#a0522d'; // Infield Dirt
+    
+    const PACMAN_COLOR = '#fbbf24'; // Yellow Runner
+    const PELLET_COLOR = '#ffffff'; // Baseball White
+    const POWER_PELLET_COLOR = '#FFD700'; // Gold Bat
+    
+    // Map Tiles: 0=Dot, 1=Wall, 2=Empty, 3=Power, 4=GhostSpawn, 5=PacmanSpawn
+    // 19 columns, 21 rows
+    const tileMapOriginal = [
+        [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+        [1,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,1],
+        [1,3,1,1,0,1,1,1,0,1,0,1,1,1,0,1,1,3,1],
+        [1,0,1,1,0,1,1,1,0,1,0,1,1,1,0,1,1,0,1],
+        [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+        [1,0,1,1,0,1,0,1,1,1,1,1,0,1,0,1,1,0,1],
+        [1,0,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,0,1],
+        [1,1,1,1,0,1,1,1,2,1,2,1,1,1,0,1,1,1,1],
+        [2,2,2,1,0,1,2,2,2,2,2,2,2,1,0,1,2,2,2],
+        [1,1,1,1,0,1,2,1,1,2,1,1,2,1,0,1,1,1,1],
+        [2,2,2,2,0,2,2,1,4,4,4,1,2,2,0,2,2,2,2],
+        [1,1,1,1,0,1,2,1,1,1,1,1,2,1,0,1,1,1,1],
+        [2,2,2,1,0,1,2,2,2,2,2,2,2,1,0,1,2,2,2],
+        [1,1,1,1,0,1,0,1,1,1,1,1,0,1,1,1,1,1,1],
+        [1,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,1],
+        [1,0,1,1,0,1,1,1,0,1,0,1,1,1,0,1,1,0,1],
+        [1,3,0,1,0,0,0,0,0,5,0,0,0,0,0,1,0,3,1],
+        [1,1,0,1,0,1,0,1,1,1,1,1,0,1,0,1,0,1,1],
+        [1,0,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,0,1],
+        [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]
+    ];
+
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    
+    let TILE_SIZE = 24;
+    let map = [];
+    let pacman = null;
+    let ghosts = [];
+    let score = 0;
+    let lives = 3;
+    let gameLoopId;
+    let isGameRunning = false;
+    let isPaused = false;
+    let powerModeTime = 0;
+    
+    const UP = { x: 0, y: -1 };
+    const DOWN = { x: 0, y: 1 };
+    const LEFT = { x: -1, y: 0 };
+    const RIGHT = { x: 1, y: 0 };
+    const STOP = { x: 0, y: 0 };
+
+    function resizeCanvas() {
+        const maxWidth = Math.min(window.innerWidth - 32, 600);
+        const maxHeight = window.innerHeight - 150;
+        const cols = tileMapOriginal[0].length;
+        const rows = tileMapOriginal.length;
+        const tileW = Math.floor(maxWidth / cols);
+        const tileH = Math.floor(maxHeight / rows);
+        TILE_SIZE = Math.min(tileW, tileH);
+        canvas.width = cols * TILE_SIZE;
+        canvas.height = rows * TILE_SIZE;
+        
+        const container = document.getElementById('game-container');
+        container.style.width = `${canvas.width}px`;
+        container.style.height = `${canvas.height}px`;
+    }
+
+    window.addEventListener('resize', () => {
+        resizeCanvas();
+    });
+
+    class Entity {
+        constructor(x, y, color) {
+            this.x = x * TILE_SIZE + TILE_SIZE/2;
+            this.y = y * TILE_SIZE + TILE_SIZE/2;
+            this.tileX = x;
+            this.tileY = y;
+            this.color = color;
+            this.dir = STOP;
+            this.nextDir = STOP;
+            this.speed = TILE_SIZE / 8;
+            this.radius = TILE_SIZE * 0.4;
+        }
+
+        getTile() {
+            return {
+                x: Math.floor(this.x / TILE_SIZE),
+                y: Math.floor(this.y / TILE_SIZE)
+            };
+        }
+        
+        isWall(tx, ty) {
+            if (tx < 0 || tx >= map[0].length || ty < 0 || ty >= map.length) return true;
+            return map[ty][tx] === 1;
+        }
+
+        canMove(direction) {
+            const centerTolerance = this.speed + 1;
+            const cx = (this.tileX * TILE_SIZE) + TILE_SIZE/2;
+            const cy = (this.tileY * TILE_SIZE) + TILE_SIZE/2;
+            const dist = Math.abs(this.x - cx) + Math.abs(this.y - cy);
+            if (dist > centerTolerance) return false;
+            const ntX = this.tileX + direction.x;
+            const ntY = this.tileY + direction.y;
+            return !this.isWall(ntX, ntY);
+        }
+
+        move() {
+            if (this.nextDir !== STOP) {
+                const cx = (this.tileX * TILE_SIZE) + TILE_SIZE/2;
+                const cy = (this.tileY * TILE_SIZE) + TILE_SIZE/2;
+                if (this.dir === UP || this.dir === DOWN) {
+                    if (Math.abs(this.y - cy) < this.speed) {
+                        if (!this.isWall(this.tileX + this.nextDir.x, this.tileY + this.nextDir.y)) {
+                            this.y = cy;
+                            this.dir = this.nextDir;
+                            this.nextDir = STOP;
+                        }
+                    }
+                } else {
+                    if (Math.abs(this.x - cx) < this.speed) {
+                        if (!this.isWall(this.tileX + this.nextDir.x, this.tileY + this.nextDir.y)) {
+                            this.x = cx;
+                            this.dir = this.nextDir;
+                            this.nextDir = STOP;
+                        }
+                    }
+                }
+                if (this.dir === STOP) {
+                     if (!this.isWall(this.tileX + this.nextDir.x, this.tileY + this.nextDir.y)) {
+                        this.dir = this.nextDir;
+                        this.nextDir = STOP;
+                    }
+                }
+            }
+
+            if (this.dir !== STOP) {
+                const nextTileX = this.tileX + this.dir.x;
+                const nextTileY = this.tileY + this.dir.y;
+                if (this.isWall(nextTileX, nextTileY)) {
+                    const cx = (this.tileX * TILE_SIZE) + TILE_SIZE/2;
+                    const cy = (this.tileY * TILE_SIZE) + TILE_SIZE/2;
+                    if (Math.abs(this.x - cx) <= this.speed && Math.abs(this.y - cy) <= this.speed) {
+                        this.x = cx;
+                        this.y = cy;
+                        this.dir = STOP;
+                    } else {
+                         this.x += this.dir.x * this.speed;
+                         this.y += this.dir.y * this.speed;
+                    }
+                } else {
+                    this.x += this.dir.x * this.speed;
+                    this.y += this.dir.y * this.speed;
+                }
+            }
+            
+            // Screen wrapping (Tunnel)
+            if (this.x < -this.radius) this.x = canvas.width + this.radius;
+            if (this.x > canvas.width + this.radius) this.x = -this.radius;
+
+            this.tileX = Math.floor(this.x / TILE_SIZE);
+            this.tileY = Math.floor(this.y / TILE_SIZE);
+            
+            // Clamp tile coords for safety
+            if(this.tileX < 0) this.tileX = 0;
+            if(this.tileX >= map[0].length) this.tileX = map[0].length - 1;
+        }
+    }
+
+    class Ghost extends Entity {
+        constructor(x, y, color) {
+            super(x, y, color);
+            this.speed = TILE_SIZE / 10;
+            this.mode = 'scatter'; // scatter, chase, frightened
+            this.frightenedColor = '#00008b'; // Dark blue (umpire uniform?)
+        }
+
+        draw() {
+            ctx.beginPath();
+            
+            const drawColor = (powerModeTime > 0) ? '#1d4ed8' : this.color; // Blue when frightened (Umpire mask on?)
+
+            // Ghost Body (Umpire shape - slightly boxy)
+            ctx.fillStyle = drawColor;
+            ctx.arc(this.x, this.y - 2, this.radius, Math.PI, 0);
+            ctx.lineTo(this.x + this.radius, this.y + this.radius);
+            
+            // Jagged bottom (Legs)
+            for(let i=1; i<=3; i++) {
+                 ctx.lineTo(this.x + this.radius - (2*this.radius/3)*i, this.y + this.radius - (i%2==0?0:3));
+            }
+            ctx.lineTo(this.x - this.radius, this.y + this.radius);
+            ctx.fill();
+
+            // Eyes
+            ctx.fillStyle = 'white';
+            ctx.beginPath();
+            ctx.arc(this.x - 4, this.y - 4, 3, 0, Math.PI*2);
+            ctx.arc(this.x + 4, this.y - 4, 3, 0, Math.PI*2);
+            ctx.fill();
+            
+            ctx.fillStyle = 'black';
+            ctx.beginPath();
+            ctx.arc(this.x - 4 + this.dir.x*2, this.y - 4 + this.dir.y*2, 1.5, 0, Math.PI*2);
+            ctx.arc(this.x + 4 + this.dir.x*2, this.y - 4 + this.dir.y*2, 1.5, 0, Math.PI*2);
+            ctx.fill();
+            
+            // Umpire Cap bill if not frightened
+            if (powerModeTime <= 0) {
+                ctx.fillStyle = '#333';
+                ctx.fillRect(this.x - this.radius, this.y - this.radius - 2, this.radius * 2, 4);
+            }
+        }
+
+        updateAI() {
+            // Simple Random AI for now, biased towards Pacman
+            const directions = [UP, DOWN, LEFT, RIGHT];
+            const validMoves = directions.filter(d => !this.isWall(this.tileX + d.x, this.tileY + d.y) && 
+                !(d.x === -this.dir.x && d.y === -this.dir.y)); // Don't reverse immediately
+
+            if (validMoves.length > 0 && Math.abs(this.x - (this.tileX*TILE_SIZE + TILE_SIZE/2)) < this.speed && Math.abs(this.y - (this.tileY*TILE_SIZE + TILE_SIZE/2)) < this.speed) {
+                 // At an intersection or new tile, choose direction
+                 // Simple chase logic: move to minimize distance to Pacman
+                 let bestDir = validMoves[Math.floor(Math.random() * validMoves.length)];
+                 
+                 // 50% chance to chase intelligently
+                 if (Math.random() < 0.5 && pacman) {
+                     let minDst = 999999;
+                     
+                     // If frightened, run AWAY
+                     const targetX = (powerModeTime > 0) ? (canvas.width - pacman.x) : pacman.x;
+                     const targetY = (powerModeTime > 0) ? (canvas.height - pacman.y) : pacman.y;
+
+                     for (let d of validMoves) {
+                         const tx = (this.tileX + d.x) * TILE_SIZE;
+                         const ty = (this.tileY + d.y) * TILE_SIZE;
+                         const dst = Math.pow(tx - targetX, 2) + Math.pow(ty - targetY, 2);
+                         if (dst < minDst) {
+                             minDst = dst;
+                             bestDir = d;
+                         }
+                     }
+                 }
+                 this.dir = bestDir;
+            } else if (this.dir === STOP && validMoves.length > 0) {
+                this.dir = validMoves[Math.floor(Math.random() * validMoves.length)];
+            }
+            
+            this.move();
+        }
+    }
+
+    function initGame() {
+        resizeCanvas();
+        map = JSON.parse(JSON.stringify(tileMapOriginal));
+        ghosts = [];
+        pacman = new Entity(1, 1, PACMAN_COLOR); // Temp pos
+        
+        // Parse Map
+        for(let y=0; y<map.length; y++) {
+            for(let x=0; x<map[y].length; x++) {
+                if(map[y][x] === 5) {
+                    pacman = new Entity(x, y, PACMAN_COLOR);
+                    map[y][x] = 2; // Clear spawn
+                } else if (map[y][x] === 4) {
+                    // Colors: Red (Fast), Pink (Ambush), Cyan (Random), Orange (Lazy)
+                    const colors = ['#ef4444', '#ec4899', '#06b6d4', '#f97316'];
+                    ghosts.push(new Ghost(x, y, colors[ghosts.length % 4]));
+                    map[y][x] = 2; // Clear spawn
+                }
+            }
+        }
+    }
+
+    function startGame() {
+        if (isGameRunning) return;
+        initGame();
+        score = 0;
+        lives = 3;
+        powerModeTime = 0;
+        document.getElementById('score').innerText = score;
+        document.getElementById('lives').innerText = '❤️'.repeat(lives);
+        document.getElementById('start-screen').classList.add('hidden');
+        document.getElementById('game-over-screen').classList.add('hidden');
+        document.getElementById('win-screen').classList.add('hidden');
+        isGameRunning = true;
+        isPaused = false;
+        gameLoop();
+    }
+
+    function resetGame() {
+        isGameRunning = false;
+        cancelAnimationFrame(gameLoopId);
+        document.getElementById('game-over-screen').classList.add('hidden');
+        document.getElementById('win-screen').classList.add('hidden');
+        document.getElementById('start-screen').classList.remove('hidden');
+    }
+
+    function checkWin() {
+        for(let row of map) {
+            for(let tile of row) {
+                if(tile === 0 || tile === 3) return false;
+            }
+        }
+        return true;
+    }
+
+    function drawMap() {
+        // Draw background: Dirt for infield area (roughly middle), Grass for rest
+        // Simple approximation: Stripes
+        
+        for(let y=0; y<map.length; y++) {
+            for(let x=0; x<map[y].length; x++) {
+                const px = x * TILE_SIZE;
+                const py = y * TILE_SIZE;
+
+                // Base Ground
+                // Check if inside "infield" diamond roughly (diamond shape logic is hard on grid, stick to rectangle for now)
+                // Let's make rows 8-12 Dirt, others Grass to simulate field zones
+                let isDirt = (y >= 8 && y <= 12) && (x > 2 && x < 16);
+                
+                ctx.fillStyle = isDirt ? GROUND_DIRT : GROUND_GRASS; 
+                ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+
+                // Grid lines for lawn mowing effect
+                if (!isDirt && (x + y) % 2 === 0) {
+                    ctx.fillStyle = 'rgba(0,0,0,0.05)';
+                    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+                }
+
+                if(map[y][x] === 1) {
+                    // Wall (Fence)
+                    ctx.fillStyle = WALL_COLOR;
+                    ctx.fillRect(px + 2, py + 2, TILE_SIZE - 4, TILE_SIZE - 4);
+                    // Fence detail
+                    ctx.strokeStyle = WALL_BORDER;
+                    ctx.lineWidth = 1;
+                    ctx.strokeRect(px + 4, py + 4, TILE_SIZE - 8, TILE_SIZE - 8);
+                } else if (map[y][x] === 0) {
+                    // Dot (Baseball)
+                    ctx.fillStyle = PELLET_COLOR;
+                    const r = TILE_SIZE * 0.15;
+                    ctx.beginPath();
+                    ctx.arc(px + TILE_SIZE/2, py + TILE_SIZE/2, r, 0, Math.PI*2);
+                    ctx.fill();
+                    // Red Stitches
+                    ctx.strokeStyle = '#ff0000';
+                    ctx.lineWidth = 1;
+                    ctx.beginPath();
+                    ctx.arc(px + TILE_SIZE/2 - r/2, py + TILE_SIZE/2, r/1.5, -Math.PI/2, Math.PI/2);
+                    ctx.stroke();
+                    ctx.beginPath();
+                    ctx.arc(px + TILE_SIZE/2 + r/2, py + TILE_SIZE/2, r/1.5, Math.PI/2, -Math.PI/2);
+                    ctx.stroke();
+
+                } else if (map[y][x] === 3) {
+                    // Power Pellet (Golden Bat/Trophy)
+                    if (Math.floor(Date.now() / 200) % 2 === 0) { // Blink
+                        ctx.fillStyle = POWER_PELLET_COLOR;
+                        ctx.beginPath();
+                        // Draw a simple bat shape
+                        ctx.save();
+                        ctx.translate(px + TILE_SIZE/2, py + TILE_SIZE/2);
+                        ctx.rotate(-Math.PI / 4);
+                        // Handle
+                        ctx.fillRect(-2, 2, 4, 6);
+                        // Barrel
+                        ctx.fillRect(-3, -8, 6, 10);
+                        ctx.restore();
+                        // Sparkle
+                        ctx.fill();
+                    }
+                }
+            }
+        }
+    }
+
+    function gameLoop() {
+        if (!isGameRunning) return;
+
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        drawMap();
+
+        if (powerModeTime > 0) powerModeTime--;
+
+        // Pacman Logic
+        pacman.move();
+        
+        // Draw Pacman (Runner with Cap)
+        ctx.fillStyle = pacman.color;
+        ctx.beginPath();
+        let angle = 0;
+        if(pacman.dir === UP) angle = -Math.PI/2;
+        if(pacman.dir === DOWN) angle = Math.PI/2;
+        if(pacman.dir === LEFT) angle = Math.PI;
+        if(pacman.dir === RIGHT) angle = 0;
+        
+        const bite = (Math.sin(Date.now() / 100) + 1) * 0.2;
+        ctx.arc(pacman.x, pacman.y, pacman.radius, angle + bite, angle + Math.PI*2 - bite);
+        ctx.lineTo(pacman.x, pacman.y);
+        ctx.fill();
+        
+        // Cap Visor
+        ctx.fillStyle = '#000'; // Black cap
+        ctx.beginPath();
+        ctx.arc(pacman.x, pacman.y - pacman.radius/2, pacman.radius/2, Math.PI, 0); 
+        ctx.fill();
+
+        // Check Collisions
+        // 1. Dots
+        const tile = pacman.getTile();
+        if (map[tile.y][tile.x] === 0) {
+            map[tile.y][tile.x] = 2;
+            score += 10;
+            document.getElementById('score').innerText = score;
+            if(checkWin()) {
+                isGameRunning = false;
+                document.getElementById('win-screen').classList.remove('hidden');
+            }
+        } else if (map[tile.y][tile.x] === 3) {
+            map[tile.y][tile.x] = 2;
+            score += 50;
+            powerModeTime = 600; // 10 seconds approx
+            document.getElementById('score').innerText = score;
+        }
+
+        // 2. Ghosts
+        for(let g of ghosts) {
+            g.updateAI();
+            g.draw();
+            
+            const dist = Math.sqrt(Math.pow(g.x - pacman.x, 2) + Math.pow(g.y - pacman.y, 2));
+            if (dist < TILE_SIZE * 0.8) {
+                if (powerModeTime > 0) {
+                    // Eat Ghost
+                    g.x = 9 * TILE_SIZE + TILE_SIZE/2; // Send home
+                    g.y = 10 * TILE_SIZE + TILE_SIZE/2;
+                    score += 200;
+                    document.getElementById('score').innerText = score;
+                } else {
+                    // Die
+                    lives--;
+                    document.getElementById('lives').innerText = '❤️'.repeat(lives);
+                    if (lives <= 0) {
+                        isGameRunning = false;
+                        document.getElementById('final-score').innerText = "最終得分: " + score;
+                        document.getElementById('game-over-screen').classList.remove('hidden');
+                    } else {
+                        // Reset positions
+                        pacman.x = 9 * TILE_SIZE + TILE_SIZE/2; // Approx start
+                        pacman.y = 16 * TILE_SIZE + TILE_SIZE/2;
+                        pacman.dir = STOP;
+                        pacman.nextDir = STOP;
+                        // Reset ghosts lightly
+                        ghosts.forEach((gh, i) => {
+                             gh.x = (9 + (i%2==0?1:-1)) * TILE_SIZE + TILE_SIZE/2;
+                             gh.y = 10 * TILE_SIZE + TILE_SIZE/2;
+                        });
+                    }
+                }
+            }
+        }
+
+        gameLoopId = requestAnimationFrame(gameLoop);
+    }
+
+    /**
+     * INPUTS
+     */
+    document.addEventListener('keydown', (e) => {
+        if (!isGameRunning) return;
+        switch(e.key) {
+            case 'ArrowUp': pacman.nextDir = UP; break;
+            case 'ArrowDown': pacman.nextDir = DOWN; break;
+            case 'ArrowLeft': pacman.nextDir = LEFT; break;
+            case 'ArrowRight': pacman.nextDir = RIGHT; break;
+        }
+    });
+
+    // Touch Controls (Simple swipe)
+    let touchStartX = 0;
+    let touchStartY = 0;
+    
+    document.addEventListener('touchstart', (e) => {
+        touchStartX = e.changedTouches[0].screenX;
+        touchStartY = e.changedTouches[0].screenY;
+    }, {passive: false});
+
+    document.addEventListener('touchend', (e) => {
+        if (!isGameRunning) return;
+        const touchEndX = e.changedTouches[0].screenX;
+        const touchEndY = e.changedTouches[0].screenY;
+        
+        const dx = touchEndX - touchStartX;
+        const dy = touchEndY - touchStartY;
+        
+        if (Math.abs(dx) > Math.abs(dy)) {
+            if (Math.abs(dx) > 30) pacman.nextDir = dx > 0 ? RIGHT : LEFT;
+        } else {
+            if (Math.abs(dy) > 30) pacman.nextDir = dy > 0 ? DOWN : UP;
+        }
+    }, {passive: false});
+    
+    // Prevent default touch moves to stop scrolling
+    document.addEventListener('touchmove', (e) => { e.preventDefault(); }, {passive: false});
+
+    // Initial draw
+    resizeCanvas();
+    // Pre-draw instructions or map
+    const img = new Image();
+    // Just simple init
+    
+</script>
+</body>
+</html>
